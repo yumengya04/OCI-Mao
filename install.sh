@@ -670,7 +670,7 @@ manager_upgrade() {
     command -v curl >/dev/null 2>&1 || { say '找不到 curl。'; return 1; }
     TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/oci-mao-download.XXXXXX")"
     download "https://api.github.com/repos/$REPOSITORY/releases/latest" "$TEMP_DIR/release.json" || return 1
-    local values tag digest current
+    local values tag digest current relation
     values="$(python3 - "$TEMP_DIR/release.json" "$REPOSITORY" <<'PY'
 import json,re,sys
 from urllib.parse import quote,urlsplit
@@ -686,13 +686,23 @@ PY
     values="${values//$'\r'/}"
     tag="${values%$'\n'*}"; digest="${values##*$'\n'}"
     current="$(installed_version)" || return 1
-    if ! python3 - "$current" "$tag" <<'PY'
-import sys
-parts=lambda v:tuple(map(int,v.removeprefix('v').split('.')))
-raise SystemExit(0 if parts(sys.argv[2])>parts(sys.argv[1]) else 1)
+    relation="$(python3 - "$current" "$tag" <<'PY'
+import re,sys
+def parts(value):
+    match=re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:[-+][A-Za-z0-9.-]+)?',value)
+    if not match:raise SystemExit('版本格式无效，不执行更新。')
+    return tuple(map(int,match.groups()))
+current,target=map(parts,sys.argv[1:])
+print((target>current)-(target<current))
 PY
-    then say "已安装 $current，最新正式版本 $tag，无需升级。"; return 0; fi
-    say "升级：$current → $tag；原数据卷与 .env 保留。"
+)" || return 1
+    if [[ "$relation" == -1 ]]; then
+        say "已安装 $current，最新正式版本 $tag 较旧，不会降级。"; return 0
+    elif [[ "$relation" == 0 ]]; then
+        say "重新安装：$current → $tag；原数据卷与 .env 保留。"
+    else
+        say "升级：$current → $tag；原数据卷与 .env 保留。"
+    fi
     bash "$SCRIPT_FILE" --dir "$ROOT_DIR" --project "$PROJECT" --version "$tag" --sha256 "$digest" --timeout "$TIMEOUT"
 }
 
@@ -839,7 +849,7 @@ manager_menu() {
   1) 查看状态        2) 启动        3) 停止        4) 重启
   5) 查看实时日志    6) 修改配置（含回滚）
   7) 备份            8) 恢复
-  9) 升级到最新版   10) 版本信息
+  9) 更新 / 重新安装  10) 版本信息
  11) 清除Tg绑定    12) 卸载
  13) 解除备份验证锁定
  14) HTTPS 服务状态  15) 恢复原端口访问（停用 HTTPS）
