@@ -2,12 +2,18 @@
 
 面向 Oracle Cloud Infrastructure（OCI）的中文管理面板，把租户、实例、网络、开机任务、日志和自动化集中到一个工作台，支持桌面和手机浏览器。
 
-**本项目采用闭源二进制分发。** 此仓库用于提供项目说明、安装脚本和发布包；公开下载二进制不代表授予开放源代码许可。安装包不提供原始业务源码，使用和再分发应遵守项目授权约定。第三方组件适用各自许可证。
+**本项目采用闭源二进制分发。** 此仓库根目录仅提供项目说明与安装脚本，二进制安装包从 Releases 下载；公开下载二进制不代表授予开放源代码许可。安装包不提供原始业务源码，使用和再分发应遵守项目授权约定。第三方组件适用各自许可证。
 
 - 项目仓库：<https://github.com/yumengya04/Oci-Mao>
-- 本安装包版本：**0.1.1**
+- 本安装包版本：**0.1.2**
 - 发布下载：[OCI-Mao Releases](https://github.com/yumengya04/Oci-Mao/releases)
 - 安装入口：[install.sh](install.sh)
+
+## 0.1.2 更新
+
+本次更新重点优化面板的使用体验。增加 Telegram `/web_off` 和 `/web_on` 命令，授权管理员可关闭或开启网页面板。系统设置的网络代理支持按租户独立配置、继承系统代理或直连。
+
+同时关闭 Streamlit 使用统计，优化菜单切换与后台读取，简化租户、身份域、用户和系统设置界面，补充身份域策略管理与日志筛选。
 
 ## 功能介绍
 
@@ -69,7 +75,7 @@ curl -fL --retry 3 -o install.sh \
 sudo bash install.sh install --dir /opt/oci-mao
 ```
 
-`install` 直接执行安装。首次安装会取得 `0.1.1` 的二进制发布包，校验内容，解压到指定目录，构建 Docker 镜像并启动三个服务。同目录中的二进制安装包也可使用；离线安装请通过 `--sha256` 指定随包提供的正确摘要。
+`install` 直接执行安装。首次安装会取得 `0.1.2` 的二进制发布包，校验内容，解压到指定目录，构建 Docker 镜像并启动三个服务。同目录中的二进制安装包也可使用；离线安装请通过 `--sha256` 指定下文公布的正确摘要。
 
 希望先选择操作时，运行 `sudo bash install.sh --dir /opt/oci-mao`。交互终端会先显示管理菜单，选择 **16）安装 / 修复** 开始安装；选择 0 退出不会下载或安装。已有部署会自动识别，完整安装目录可直接重建并启动，缺少文件时会下载校验对应版本后修复，保留原 `.env`、项目名和数据卷。
 
@@ -139,9 +145,13 @@ API 公钥须先登记到 OCI 用户，并与私钥和指纹对应。只粘贴�
 
 ## 安装包与校验
 
-本版只有一个发布包 **`OCI-Mao-0.1.1`**，安装和面板更新共用该文件。没有扩展名，内容采用 ZIP 格式；附带 `OCI-Mao-0.1.1.sha256` 校验文件。
+本版在 Releases 中仅发布 **`OCI-Mao-0.1.2`**，安装和面板更新共用该文件。文件没有扩展名，内容采用 ZIP 格式。安装脚本通过 GitHub Release 资产的 SHA256 摘要校验，也可通过 `--sha256` 显式指定以下 0.1.2 摘要：
 
-安装脚本通过 GitHub Release 资产的 SHA256 摘要校验 0.1.1，也可以通过 `--sha256` 显式指定随包提供的摘要。原 0.1.0 的校验值仍保留在脚本中，原发布包不变：
+```text
+4a823af1355a58b9905775ac79259e13ab9ce5c8b2233463676bf499c44a7827
+```
+
+原 0.1.0 的校验值仍保留在脚本中，原发布包不变：
 
 ```text
 bbda50e7f1108cbd610e5020ec46a8006723475db5dca327f41c53a0794bdac1
@@ -152,11 +162,11 @@ bbda50e7f1108cbd610e5020ec46a8006723475db5dca327f41c53a0794bdac1
 也可以手动下载并核对：
 
 ```bash
-curl -fL --retry 3 -o OCI-Mao-0.1.1 \
-  https://github.com/yumengya04/Oci-Mao/releases/download/0.1.1/OCI-Mao-0.1.1
-curl -fL --retry 3 -o OCI-Mao-0.1.1.sha256 \
-  https://github.com/yumengya04/Oci-Mao/releases/download/0.1.1/OCI-Mao-0.1.1.sha256
-sha256sum -c OCI-Mao-0.1.1.sha256
+curl -fL --retry 3 -o OCI-Mao-0.1.2 \
+  https://github.com/yumengya04/Oci-Mao/releases/download/0.1.2/OCI-Mao-0.1.2
+printf '%s  %s\n' \
+  4a823af1355a58b9905775ac79259e13ab9ce5c8b2233463676bf499c44a7827 \
+  OCI-Mao-0.1.2 | sha256sum -c -
 ```
 
 把安装包与新下载的 `install.sh` 放在同一目录，再执行快速安装命令。脚本会优先校验并使用可用的本地发布包，无需先手动解压。
@@ -170,14 +180,14 @@ sha256sum -c OCI-Mao-0.1.1.sha256
 ```bash
 bash install.sh --help
 sudo bash install.sh --dir /opt/oci-mao --check
-sudo bash install.sh install --dir /opt/oci-mao --version 0.1.1 --timeout 300
+sudo bash install.sh install --dir /opt/oci-mao --version 0.1.2 --timeout 300
 sudo bash install.sh install --dir /opt/oci-mao --project oci-panel
 ```
 
 | 参数 | 含义 |
 | --- | --- |
 | `--dir 路径` | 指定部署目录；通常默认 `/opt/oci-mao`，从已解压的完整二进制目录运行时可直接使用该目录 |
-| `--version 版本` | 指定 Release 版本，当前默认 `0.1.1`；显式指定时重新校验并安装对应发布包 |
+| `--version 版本` | 指定 Release 版本，当前默认 `0.1.2`；显式指定时重新校验并安装对应发布包 |
 | `--sha256 摘要` | 显式指定安装包的 SHA256，必须与实际内容一致 |
 | `--project 名称` | 首次安装指定 Compose 项目名；已有部署沿用原项目名 |
 | `--timeout 秒数` | 构建后等待服务就绪的时限，默认 180 秒 |
@@ -257,15 +267,21 @@ HTTPS 菜单按本部署的实际代理配置和端口映射显示状态；恢�
 
 安装新版本前先备份。取得新的安装脚本后，使用原 `--dir` 和原 `--project` 执行，按实际已发布的 Release 版本设置 `--version`。已有配置与数据卷会保留；核对任务和服务状态后继续使用。
 
-网页“系统更新”使用固定仓库 `yumengya04/OCI-Mao`，与安装脚本共用 `OCI-Mao-版本` 无后缀发布包，通过对应 SHA256 文件或 GitHub 资产摘要验证。网页自动安装仍需配置独立主机更新执行器；没有执行器时可准备同一个发布包，再使用安装脚本维护。
+网页“系统更新”使用固定仓库 `yumengya04/OCI-Mao`，与安装脚本共用 `OCI-Mao-版本` 无后缀发布包，本版通过 GitHub 资产摘要验证。网页自动安装仍需配置独立主机更新执行器；没有执行器时可准备同一个发布包，再使用安装脚本维护。
 
-发布 0.1.1 时上传 `OCI-Mao-0.1.1`，并可附上 `OCI-Mao-0.1.1.sha256`；GitHub 提供有效资产摘要时，也能直接校验。**Release 标签、包名和包内版本必须一致**，例如标签 `0.1.1` 对应 `OCI-Mao-0.1.1`。原 0.1.0 的网页更新器不能识别该格式，首次升级请使用本仓库的新安装脚本：
+Release 0.1.2 只上传 `OCI-Mao-0.1.2` 安装包。**Release 标签、包名和包内版本必须一致**，例如标签 `0.1.2` 对应 `OCI-Mao-0.1.2`。
+
+0.1.1 的旧终端管理脚本将原生模块数量固定为 196，而 0.1.2 每个架构包含 199 个模块，因此旧菜单 9 会报“安装包缺少完整原生模块：amd64”，在修改安装目录前退出。旧管理脚本会重复调用自身，需先下载本仓库的新脚本，再执行一次升级修复：
 
 ```bash
-sudo bash install.sh install --dir /opt/oci-mao --version 0.1.1
+curl -fL --retry 3 -o /tmp/oci-mao-install.sh \
+  https://raw.githubusercontent.com/yumengya04/OCI-Mao/main/install.sh
+sudo bash /tmp/oci-mao-install.sh install --version 0.1.2 --timeout 300
 ```
 
-升级到 0.1.1 后，终端 `ocimao upgrade` 和网页更新均可使用同一个版本包。
+脚本会读取已有管理状态，沿用原部署目录与 Compose 项目，保留 `.env` 和数据卷，并更新已安装的 `ocimao` 管理脚本。管理状态丢失或需要显式指定部署时，请在第二条命令中补上原 `--dir` 和原 `--project`。原 0.1.0 的网页更新器不识别当前包格式，也请使用上述新脚本升级。
+
+修复完成后，终端 `ocimao upgrade` 和网页更新均可使用同一个版本包。
 
 0.1.1 同时在 Telegram 管理员登录通知中显示账户、登录 IP 和时间，并精简系统设置中的环境信息。登录 IP 取自服务端连接地址；经反向代理或 SSH 隧道访问时，可能显示代理或隧道地址。
 
@@ -301,9 +317,11 @@ AI 扩展依赖相应租户权限与服务资格。后续维护继续使用两�
 
 ## 常见问题
 
-**只有安装脚本，没有 `compose.yaml` 怎么办？** 直接运行本仓库的新安装脚本，它会取得并校验二进制包。仓库根目录中的三个发布文件不是已解压的 Docker 构建目录。
+**只有安装脚本，没有 `compose.yaml` 怎么办？** 直接运行本仓库的新安装脚本，它会取得并校验二进制包。仓库根目录只提供 README 与安装脚本；完整部署文件保存在 Releases 安装包中，脚本会下载并解压。
 
-**菜单 9 提示缺少二进制包？** 检查最新正式 Release 的标签与资产名是否对应，例如标签 `0.1.1` 下必须有 `OCI-Mao-0.1.1`，只修改 Release 标题不会修改标签。当前版本已经是最新版时，会提示无需升级；重新安装使用菜单 16。
+**菜单 9 提示缺少二进制包？** 检查最新正式 Release 的标签与资产名是否对应，例如标签 `0.1.2` 下必须有 `OCI-Mao-0.1.2`，只修改 Release 标题不会修改标签。当前版本已经是最新版时，会提示无需升级；重新安装使用菜单 16。
+
+**菜单 9 提示“安装包缺少完整原生模块：amd64”？** 这是旧管理脚本将数量固定为 196 导致的兼容问题。请执行上文“数据、备份与升级”中的新脚本下载与升级修复命令；原配置与数据卷会保留。
 
 **服务器安装完成，电脑打不开面板？** 先建立同时转发 8501 和 8502 的 SSH 隧道，再访问本机的 `http://127.0.0.1:8501`；域名访问需要配置反向代理。
 
@@ -312,3 +330,15 @@ AI 扩展依赖相应租户权限与服务资格。后续维护继续使用两�
 **下载或镜像构建失败？** 检查服务器到 GitHub、镜像仓库和 Python 包源的连接。脚本返回非零退出码，修正后使用原目录和项目名重跑。
 
 **健康检查超时？** 在部署目录运行 `sudo docker compose -p oci-panel logs --tail 100 panel worker logs`，按失败服务排查；启动较慢时可提高 `--timeout`。
+
+## 第三方许可
+
+项目闭源说明和第三方许可保存在发布包的二进制资源容器内。安装后可查看：
+
+```bash
+cd /opt/oci-mao
+sudo docker compose -p oci-panel exec -T panel python -c \
+  'import _mao_resources; print(_mao_resources.read_text("LICENSE.txt")); print(_mao_resources.read_text("THIRD_PARTY_NOTICES.md"))'
+```
+
+xterm.js、Cython 及其他运行依赖的许可和版权声明继续适用；本项目的闭源分发说明不改变第三方组件的许可证。

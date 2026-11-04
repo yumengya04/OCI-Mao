@@ -11,7 +11,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_FILE="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 fi
 ROOT_ARG=""
-VERSION="0.1.1"
+VERSION="0.1.2"
 VERSION_ARG=""
 SHA_ARG=""
 REPOSITORY="yumengya04/Oci-Mao"
@@ -46,7 +46,7 @@ usage() {
 
 参数：
   --dir PATH      安装目录，默认 /opt/oci-mao（已解压包内运行时为包目录）。
-  --version VER   下载指定 Release 标签（默认 0.1.1）；重跑此参数可重新安装。
+  --version VER   下载指定 Release 标签（默认 0.1.2）；重跑此参数可重新安装。
   --sha256 HEX    指定安装包 SHA256；指定其他版本时也可读取 GitHub 资产 digest。
   --project NAME  首次安装的 Compose 项目名（默认 oci-panel）。
                   已有 .oci-panel-project / .env 的项目名必须一致。
@@ -225,6 +225,13 @@ with zipfile.ZipFile(archive_path) as archive:
     manifest = json.loads(decoded)
     if manifest.get('format') != 2 or manifest.get('version') != version or manifest.get('python_version') != [3, 12]:
         raise SystemExit('安装包版本或运行格式不匹配。')
+    native_count = manifest.get('native_module_count')
+    business_count = manifest.get('business_module_count')
+    # Three generated support modules accompany the business modules; two
+    # architectures plus the required files must fit the archive entry limit.
+    if (type(native_count) is not int or not 4 <= native_count <= (500 - len(allowed)) // 2
+            or type(business_count) is not int or business_count != native_count - 3):
+        raise SystemExit('安装包原生模块数量清单无效。')
     files = manifest.get('files', {})
     if set(files) != set(contents) - {'RELEASE.bin'} or any(hashlib.sha256(contents[name]).hexdigest() != sha for name, sha in files.items()):
         raise SystemExit('安装包内部文件摘要校验失败。')
@@ -233,10 +240,10 @@ with zipfile.ZipFile(archive_path) as archive:
     for arch, machine in (('amd64', 62), ('arm64', 183)):
         names = [name for name in contents if native.fullmatch(name) and native.fullmatch(name).group(1) == arch]
         modules = {native.fullmatch(name).group(2): name for name in names}
-        if len(names) != 196 or len(modules) != 196 or not {'_mao_resources', 'mao_runtime', '_framework_routes'} <= modules.keys():
+        if len(names) != native_count or len(modules) != native_count or not {'_mao_resources', 'mao_runtime', '_framework_routes'} <= modules.keys():
             raise SystemExit('安装包缺少完整原生模块：' + arch)
         records = manifest.get('architectures', {}).get(arch, [])
-        if len(records) != 196 or {record['module'] for record in records} != set(modules):
+        if len(records) != native_count or {record['module'] for record in records} != set(modules):
             raise SystemExit('安装包架构清单不完整：' + arch)
         for record in records:
             name = modules[record['module']]
