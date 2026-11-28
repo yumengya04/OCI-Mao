@@ -11,7 +11,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_FILE="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 fi
 ROOT_ARG=""
-VERSION="0.1.2"
+VERSION="0.1.3"
 VERSION_ARG=""
 SHA_ARG=""
 REPOSITORY="yumengya04/Oci-Mao"
@@ -46,7 +46,7 @@ usage() {
 
 参数：
   --dir PATH      安装目录，默认 /opt/oci-mao（已解压包内运行时为包目录）。
-  --version VER   下载指定 Release 标签（默认 0.1.2）；重跑此参数可重新安装。
+  --version VER   下载指定 Release 标签（默认 0.1.3）；重跑此参数可重新安装。
   --sha256 HEX    指定安装包 SHA256；指定其他版本时也可读取 GitHub 资产 digest。
   --project NAME  首次安装的 Compose 项目名（默认 oci-panel）。
                   已有 .oci-panel-project / .env 的项目名必须一致。
@@ -707,7 +707,7 @@ PY
 }
 
 manager_https_status() {
-    say '本部署默认 HTTP 端口：127.0.0.1:8501（面板）、127.0.0.1:8502（日志）。'
+    say '本部署默认 HTTP 端口：127.0.0.1:8501（面板、日志、终端）。'
     if [[ -f "$ROOT_DIR/.oci-mao-https.json" && ! -L "$ROOT_DIR/.oci-mao-https.json" ]]; then
         say '检测到本部署的 HTTPS 管理记录。'
     else
@@ -925,8 +925,8 @@ fi
 containers="$(docker ps --format '{{.ID}}|{{.Ports}}|{{.Label "com.docker.compose.project"}}')"
 while IFS='|' read -r container_id ports owner; do
     [[ -n "$container_id" ]] || continue
-    if [[ "$ports" == *:8501-\>* || "$ports" == *:8502-\>* ]]; then
-        [[ "$owner" == "$PROJECT" ]] || fail "容器 $container_id 已发布 8501/8502，且不属于项目 $PROJECT。请先核实该服务，本脚本不会停止它。"
+    if [[ "$ports" == *:8501-\>* ]]; then
+        [[ "$owner" == "$PROJECT" ]] || fail "容器 $container_id 已发布 8501，且不属于项目 $PROJECT。请先核实该服务，本脚本不会停止它。"
     fi
 done <<< "$containers"
 compose config --quiet || fail 'Compose 配置校验失败。请检查 compose.yaml 和已有 .env。'
@@ -959,7 +959,7 @@ say '[2/5] 保留已有配置，首次创建本地默认值……'
 if [[ ! -e "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
     create_once "$ENV_FILE" "# 本地访问默认值；配置公网 HTTPS 请按 README 修改这两项。
 COMPOSE_PROJECT_NAME=$PROJECT
-PANEL_LOG_WS_URL=ws://127.0.0.1:8502/ws/logs
+PANEL_LOG_WS_URL=ws://127.0.0.1:8501/ws/logs
 PANEL_ALLOWED_ORIGINS=http://127.0.0.1:8501,http://127.0.0.1:8502"
     say '.env 已原子创建（若另一安装进程先创建，则保留其文件）。'
 else
@@ -974,7 +974,7 @@ register_manager || fail '管理命令创建失败；配置和数据保留。'
 
 STAGE="构建并启动"
 say '[3/5] 构建镜像并启动 panel、worker、logs（首次构建可能较久）……'
-compose up -d --build || fail '镜像构建或启动失败。请检查 Docker 输出、镜像/依赖下载及端口 8501/8502 占用。配置与数据卷已保留，修复后重跑本命令。'
+compose up -d --build || fail '镜像构建或启动失败。请检查 Docker 输出、镜像/依赖下载及端口 8501 占用。配置与数据卷已保留，修复后重跑本命令。'
 
 http_ready() {
     # 在本项目对应的容器内检查，避免将宿主机上的旧服务误认成新部署。
@@ -1007,5 +1007,5 @@ fi
 say '[5/5] 安装完成：panel、worker、logs 正在运行，两项 HTTP 健康检查通过。'
 say '输入 ocimao 打开管理菜单。'
 say '面板：http://127.0.0.1:8501'
-say '日志查看：http://127.0.0.1:8502/logs'
+say '日志查看：http://127.0.0.1:8501/logs'
 say '数据位于 Docker 命名卷；重新下载安装包请带 --version，并保留原目录/项目名。公网 HTTPS 与首次账号/云凭据配置请继续按 README 操作。'
