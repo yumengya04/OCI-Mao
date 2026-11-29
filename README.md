@@ -16,7 +16,7 @@ OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同�
 bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/install.sh) install
 ```
 
-首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker。**面板、日志和终端共用 8501，不需要开放 8502。**
+首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker。
 
 ### 安装时选数据库
 
