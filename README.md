@@ -6,7 +6,7 @@ OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同�
 
 [![点击部署到 Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/yumengya04/Oci-Mao)
 
-**没有服务器？** 点击上方按钮部署 Workers + D1 版，无需 Docker、付费 Containers 或外部数据库。[首次配置与功能范围](#部署到-cloudflare-workers)
+**没有服务器？** 点击上方按钮部署 Workers + D1 版，[首次配置与功能范围](#部署到-cloudflare-workers)
 
 ## 一键安装
 
