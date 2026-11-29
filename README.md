@@ -2,7 +2,11 @@
 
 OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同一个页面管理多个租户的实例、网络和后台任务，也可以查看日志、打开 WebSSH 或串行控制台。桌面和手机浏览器均可使用。
 
-**当前版本：0.1.3** · [版本下载与更新记录](https://github.com/yumengya04/Oci-Mao/releases) · [查看安装脚本](install.sh)
+**当前版本：0.1.4** · [下载 Linux 保护版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.1.4) · [安装脚本](install.sh)
+
+[![点击部署到 Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/yumengya04/Oci-Mao)
+
+**没有服务器？** 点击上方按钮部署 Workers + D1 版，无需 Docker、付费 Containers 或外部数据库。[首次配置与功能范围](#部署到-cloudflare-workers)
 
 ## 一键安装
 
@@ -12,7 +16,27 @@ OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同�
 bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/install.sh) install
 ```
 
-首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker
+首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker。**面板、日志和终端共用 8501，不需要开放 8502。**
+
+### 安装时选数据库
+
+0.1.4 首次安装时可选择 SQLite、PostgreSQL、MySQL 或 MariaDB；升级原有部署会沿用已有数据库，不会自动迁移。
+
+| 首次安装选项 | 直接按回车时 |
+| --- | --- |
+| **1. SQLite**（默认） | 使用数据卷中的数据库文件，无需账号或密码。非交互首次安装也用 SQLite。 |
+| **2. 托管 PostgreSQL** | 安装器启动 PostgreSQL 16 容器。数据库名和应用账号默认均为 `oci_mao`；密码留空则为本次部署随机生成。也可以自定密码，输入不回显，需输两次。数据库不发布宿主机端口。 |
+| **3. 已有 PostgreSQL** | 填写容器能访问的主机名或 IP，默认端口 `5432`；库名和账号默认均为 `oci_mao`。密码留空时使用安装进程的 `PGPASSWORD`，未设置则尝试无密码连接。安装器不会创建或重设外部账号密码。 |
+| **4. 托管 MySQL / 6. 托管 MariaDB** | 分别启动 MySQL 8.4 或 MariaDB 11.4。库名和应用账号默认均为 `oci_mao`；密码回车自动生成，也可自定。不发布宿主机的 `3306`。 |
+| **5. 已有 MySQL / 7. 已有 MariaDB** | 填写主机名或 IP，默认端口 `3306`。密码回车使用安装进程的 `MYSQL_PWD`，未设置时尝试无密码。连接检查会核对数据库产品、版本及空库状态。不会修改远端账号或密码。 |
+
+已有 PostgreSQL 需要 16 或更高版本。先创建专用数据库，给应用账号连接权限，并让它拥有空的 `oci_mao` schema（或允许它在该库创建 schema）。
+
+已有 MySQL 需要 8.4 或更高版本；MariaDB 需要 11.4 或更高版本。请准备专用空库和普通应用账号，并在该库授予 `SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, TRIGGER`。日志计数使用触发器：若服务启用二进制日志且不允许普通账号创建触发器，请由数据库管理员确认策略；不要把全局管理权限授予面板。托管模式会在自己的容器内完成设置。
+
+`127.0.0.1` 在面板容器内不是宿主机地址。外部连接默认要求 TLS（`require`），这不等同于验证服务器证书和主机名；只在可信网络内选择 `disable`。连接检查失败可重填或取消。
+
+数据库选择只在全新部署时询问。修复或升级沿用原配置，**不会在不同数据库之间自动迁移数据**。数据库凭据保存在安装目录的 `.env`（首次创建权限 `0600`）；密码字段使用可还原编码，不是加密。不要分享该文件、它的回滚副本或完整的 `docker compose config` 输出。
 
 ### 首次访问
 
@@ -20,9 +44,19 @@ bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/inst
 2. 按页面提示创建管理员。没有预设账号或密码。
 3. 进入「租户配置」添加 OCI 用户 OCID、租户 OCID、区域、API 指纹和对应私钥。公钥需要先登记到该 OCI 用户；批量导入支持 INI 和对应的 PEM 文件。
 
-## 0.1.3 有什么变化
+## 部署到 Cloudflare Workers
 
-日志现在直接显示在面板里，不再打开第二个窗口。普通消息用深灰正文，警告和错误分别用文字标签标明。可以按级别筛选、搜索关键词；点「清空」只会清空当前视图，点「显示已有日志」即可恢复。
+1. [打开 Cloudflare 部署向导](https://deploy.workers.cloudflare.com/?url=https://github.com/yumengya04/Oci-Mao)，选择自己的账户，给 `DB` 新建专用 D1 数据库。
+2. 配置两个 **Secrets**：`ADMIN_PASSWORD` 为至少 16 个字符的管理员密码；`DATA_KEY` 为 32 字节随机密钥的标准 Base64，可用 `openssl rand -base64 32` 生成。妥善备份密钥，升级时沿用原值，不要提交到 Git。若向导没有询问，在 Worker 设置中添加后重新部署。
+3. 打开 Cloudflare 分配的 HTTPS 地址，用 `admin` 和刚设置的密码登录。首次访问会建表，不会导入本机面板的租户或任务。
+
+Workers 版支持租户配置、资源查询、创建实例、定时开关机和事件日志，可在 Cloudflare 免费配额内使用；创建 OCI 资源仍可能产生 Oracle 费用。WebSSH、串行控制台、Telegram 和对象存储定时备份请使用 Linux 完整版。
+
+## 0.1.4 更新
+
+- 新增 Workers + D1 部署模板，无需常驻服务器。
+- Linux 安装向导支持 SQLite，以及托管或外接的 PostgreSQL、MySQL、MariaDB。
+- 调整区域管理界面，Telegram 操作验证码保护可单独开关。
 
 ## 主要功能
 
@@ -49,15 +83,15 @@ bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/inst
 | 备份配置 | `ocimao backup /var/backups/oci-mao/config.zip` |
 | 恢复配置 | `ocimao restore /var/backups/oci-mao/config.zip` |
 
-升级前先备份，继续使用原部署目录和 Compose 项目。恢复配置会暂停后台任务并撤销登录会话。**不要用 `docker compose down -v` 重装**：它会删除保存数据库和加密密钥的数据卷。要迁移全部运行数据，请备份整个数据卷，而不只是导出配置。
+升级前先备份，继续使用原部署目录和 Compose 项目。恢复配置会暂停后台任务并撤销登录会话。**不要用 `docker compose down -v` 重装**：它会删除数据卷。完整恢复需保留部署目录中的 `.env` 和面板数据卷（含 `secret.key`）。使用 PostgreSQL、MySQL 或 MariaDB 时，还要备份同一时间点的数据库、账号和权限；只复制面板卷不包含这些数据。请使用终端安装器升级这些部署。
 
 ## 常见问题
 
 - **命令提示 `syntax error near unexpected token`？** `<(...)` 是 Bash 的进程替换语法，请在 Bash 中执行；需要提权时先进入 root Bash，不要在整条命令前直接加 `sudo`。
 - **服务启动了，浏览器打不开？** 先运行 `ocimao status`。若服务器本机能访问，检查 SSH 隧道或 HTTPS 反向代理。管理面板不宜直接暴露在公网。
-- **下载提示 404 或校验失败？** 确认 [Releases](https://github.com/yumengya04/Oci-Mao/releases) 中存在对应标签和同版本安装包，例如标签 `0.1.3` 对应无扩展名文件 `OCI-Mao-0.1.3`。校验失败时不要跳过校验。
+- **下载提示 404 或校验失败？** 确认 [Releases](https://github.com/yumengya04/Oci-Mao/releases) 中存在对应标签和同版本安装包，例如标签 `0.1.4` 对应无扩展名文件 `OCI-Mao-0.1.4`。校验失败时不要跳过校验。
 - **需要离线校验？** 在 [install.sh](install.sh) 中查看 `--sha256`、`--version` 和 `--check` 说明。本地安装包仍须来自可信来源；首次构建镜像通常需要联网。
 
 ## 分发与许可
 
-项目闭源分发。公开仓库提供说明和安装脚本，Releases 提供 Linux 双架构二进制安装包，不包含原始业务源码。浏览器收到的 HTML、CSS 和 JavaScript 仍可查看。第三方组件沿用各自的许可证。
+项目闭源分发。公开仓库提供说明、安装脚本和构建后的 Workers 模板；Release 提供 Linux 双架构二进制，不附 Python 业务源码或前端工程源码。模板中的 JavaScript 可以查看，原生二进制也不等于无法逆向。第三方组件沿用各自的许可证。

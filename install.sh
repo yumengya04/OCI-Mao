@@ -11,7 +11,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_FILE="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 fi
 ROOT_ARG=""
-VERSION="0.1.3"
+VERSION="0.1.4"
 VERSION_ARG=""
 SHA_ARG=""
 REPOSITORY="yumengya04/Oci-Mao"
@@ -46,7 +46,7 @@ usage() {
 
 参数：
   --dir PATH      安装目录，默认 /opt/oci-mao（已解压包内运行时为包目录）。
-  --version VER   下载指定 Release 标签（默认 0.1.3）；重跑此参数可重新安装。
+  --version VER   下载指定 Release 标签（默认 0.1.4）；重跑此参数可重新安装。
   --sha256 HEX    指定安装包 SHA256；指定其他版本时也可读取 GitHub 资产 digest。
   --project NAME  首次安装的 Compose 项目名（默认 oci-panel）。
                   已有 .oci-panel-project / .env 的项目名必须一致。
@@ -413,10 +413,78 @@ if [[ -n "$PROJECT_ARG" && "$PROJECT_ARG" != "$PROJECT" ]]; then
     fail "项目已固定为 $PROJECT，不能改为 $PROJECT_ARG。重跑时请使用原项目名以保留原数据卷。"
 fi
 
-compose() {
+compose() (
     local env_path=/dev/null
     if [[ -f "$ENV_FILE" ]]; then env_path="$ENV_FILE"; fi
+    # The saved choice, not a stale exported variable, controls this deployment.
+    unset PANEL_DB_ENGINE PANEL_DB_PASSWORD_B64 PANEL_PG_HOST PANEL_PG_PORT PANEL_PG_USER PANEL_PG_DATABASE PANEL_PG_SSLMODE PANEL_PG_OWNER_PASSWORD COMPOSE_PROFILES
+    unset PANEL_SQL_HOST PANEL_SQL_PORT PANEL_SQL_DATABASE PANEL_SQL_USER PANEL_SQL_TLS PANEL_SQL_OWNER_PASSWORD
     docker compose --project-directory "${PACKAGE_DIR:-$ROOT_DIR}" -f "$COMPOSE_FILE" -p "$PROJECT" --env-file "$env_path" "$@"
+)
+
+read_database_mode() {
+    DB_MODE=sqlite
+    if [[ -f "$ENV_FILE" ]]; then
+        DB_MODE="$(python3 - "$ENV_FILE" <<'PY'
+import sys
+values={}
+for line in open(sys.argv[1],encoding='utf-8-sig'):
+    key,sep,value=line.strip().partition('=')
+    if sep and key.strip() in {'PANEL_DB_ENGINE','COMPOSE_PROFILES'}:
+        values[key.strip()]=value.split('#',1)[0].strip().strip('"\'')
+engine=values.get('PANEL_DB_ENGINE','sqlite')
+profiles={p.strip() for p in values.get('COMPOSE_PROFILES','').split(',') if p.strip().startswith('managed-')}
+if engine not in ('sqlite','postgres','mysql','mariadb') or (profiles and profiles!={'managed-'+engine}) or (engine=='sqlite' and profiles):
+    sys.exit('数据库配置不一致，请恢复原 .env。')
+mode='managed' if profiles else 'external'
+print('sqlite' if engine=='sqlite' else mode if engine=='postgres' else mode+'-'+engine)
+PY
+)" || return 1
+        DB_MODE="${DB_MODE%$'\r'}"
+    fi
+    if [[ -e "$ROOT_DIR/.oci-mao-pg-mode" ]] && [[ "$(cat -- "$ROOT_DIR/.oci-mao-pg-mode")" != "$DB_MODE" ]]; then
+        say '数据库配置与安装记录不符；请恢复原 .env，不会切换数据库。'; return 1
+    fi
+    if [[ -e "$ROOT_DIR/.oci-mao-db-mode" && "$(cat -- "$ROOT_DIR/.oci-mao-db-mode")" != "$DB_MODE" ]]; then
+        say '数据库与安装记录不一致，请恢复原 .env。'; return 1
+    fi
+    DB_SERVICE=""
+    case "$DB_MODE" in
+        managed) DB_SERVICE=postgres ;;
+        managed-mysql|managed-mariadb) DB_SERVICE="${DB_MODE#managed-}" ;;
+    esac
+    if [[ "$DB_MODE" == *-mysql || "$DB_MODE" == *-mariadb ]] && ! grep -q '^x-mysql-family:' "$COMPOSE_FILE"; then
+        say '该安装包不支持 MySQL / MariaDB，不会覆盖原部署。'; return 1
+    fi
+    if [[ "$DB_MODE" != sqlite ]] && ! grep -q '^x-panel-db:' "$COMPOSE_FILE"; then
+        say '这个安装包不支持 PostgreSQL，不能覆盖现有部署。'; return 1
+    fi
+}
+
+ensure_database_ready() {
+    [[ -n "$DB_SERVICE" ]] || return 0
+    compose up -d "$DB_SERVICE" || return 1
+    local started=$SECONDS id
+    while (( SECONDS-started<TIMEOUT )); do
+        id="$(compose ps -q "$DB_SERVICE")" || return 1
+        if [[ -n "$id" && "$(docker inspect --format '{{.State.Health.Status}}' "$id")" == healthy ]]; then return 0; fi
+        sleep 2
+    done
+    say "数据库未就绪，请检查 docker compose logs $DB_SERVICE；保留凭据与数据卷。"; return 1
+}
+
+database_login_ready() {
+    [[ "$DB_MODE" == sqlite ]] || compose exec -T panel python -c '
+import hashlib
+from contextlib import closing
+from pathlib import Path
+from postgres_store import connect_server
+directory = Path("/app/data")
+digest = hashlib.sha256((directory/"secret.key").read_bytes()).hexdigest()
+with closing(connect_server(directory/"panel.db")) as db:
+    if not db.execute("SELECT 1 FROM panel_identity WHERE fingerprint=?", (digest,)).fetchone():
+        raise SystemExit(1)
+' >/dev/null 2>&1
 }
 
 register_manager() {
@@ -463,11 +531,13 @@ PY
 
 manager_check_container_identity() {
     local container service details
-    for service in panel worker logs; do
+    local services=(panel worker logs)
+    if [[ -n "$DB_SERVICE" ]]; then services+=("$DB_SERVICE"); fi
+    for service in "${services[@]}"; do
         container="$(compose ps --all -q "$service")" || return 1
         [[ -n "$container" ]] || continue
         details="$(docker inspect "$container")" || return 1
-        printf '%s\n' "$details" | python3 -c 'import json,sys; from pathlib import Path; root=Path(sys.argv[1]).resolve(); project,service=sys.argv[2:]; rows=json.load(sys.stdin); assert isinstance(rows,list) and len(rows)==1,"容器身份异常"; item=rows[0]; labels=item.get("Config",{}).get("Labels",{}); assert labels.get("com.docker.compose.project")==project and labels.get("com.docker.compose.service")==service,"容器不属于本项目"; assert Path(labels.get("com.docker.compose.project.working_dir","")).resolve()==root,"同名项目来自其他安装目录"; configs=labels.get("com.docker.compose.project.config_files","").split(","); assert configs and Path(configs[0]).resolve()==root/"compose.yaml" and all(Path(p).resolve() in {root/"compose.yaml",root/"compose.ocimao-https.yaml"} for p in configs),"容器配置文件不属于本部署"; mounts=[m for m in item.get("Mounts",[]) if m.get("Destination")=="/app/data"]; assert len(mounts)==1 and mounts[0].get("Type")=="volume" and mounts[0].get("Name")==project+"_panel-data","容器数据卷不属于本部署"' "$ROOT_DIR" "$PROJECT" "$service" || return 1
+printf '%s\n' "$details" | python3 -c 'import json,sys; from pathlib import Path; root=Path(sys.argv[1]).resolve(); project,service=sys.argv[2:]; rows=json.load(sys.stdin); assert isinstance(rows,list) and len(rows)==1,"容器身份异常"; item=rows[0]; labels=item.get("Config",{}).get("Labels",{}); assert labels.get("com.docker.compose.project")==project and labels.get("com.docker.compose.service")==service,"容器不属于本项目"; assert Path(labels.get("com.docker.compose.project.working_dir","")).resolve()==root,"同名项目来自其他安装目录"; configs=labels.get("com.docker.compose.project.config_files","").split(","); assert configs and Path(configs[0]).resolve()==root/"compose.yaml" and all(Path(p).resolve() in {root/"compose.yaml",root/"compose.ocimao-https.yaml"} for p in configs),"容器配置文件不属于本部署"; vol,dst=("postgres-data","/var/lib/postgresql/data") if service=="postgres" else (service+"-data","/var/lib/mysql") if service in {"mysql","mariadb"} else ("panel-data","/app/data"); mounts=[m for m in item.get("Mounts",[]) if m.get("Destination")==dst]; assert len(mounts)==1 and mounts[0].get("Type")=="volume" and mounts[0].get("Name")==project+"_"+vol,"容器数据卷不属于本部署"' "$ROOT_DIR" "$PROJECT" "$service" || return 1
     done
 }
 
@@ -476,10 +546,14 @@ manager_ready() {
     command -v docker >/dev/null 2>&1 || { say '找不到 Docker，请先安装 Docker。'; return 1; }
     docker compose version >/dev/null 2>&1 && docker info >/dev/null 2>&1 || { say 'Docker 或 Compose 不可用。'; return 1; }
     [[ -n "$MARKER_PROJECT" || -n "$ENV_PROJECT" || -n "$PROJECT_ARG" ]] || { say '无法确认已有部署项目，请先安装或明确指定原项目。'; return 1; }
-    manager_check_container_identity || return 1
+    read_database_mode && manager_check_container_identity || return 1
     local owner
     owner="$(docker volume inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.volume" }}' "${PROJECT}_panel-data" 2>/dev/null)" || owner=""
     [[ -z "$owner" || "$owner" == "$PROJECT|panel-data" ]] || { say '本项目数据卷归属不匹配，停止管理操作。'; return 1; }
+    if [[ -n "$DB_SERVICE" ]]; then
+        owner="$(docker volume inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.volume" }}' "${PROJECT}_${DB_SERVICE}-data" 2>/dev/null)" || owner=""
+        [[ -z "$owner" || "$owner" == "$PROJECT|$DB_SERVICE-data" ]] || { say '数据库卷归属不匹配。'; return 1; }
+    fi
 }
 
 manager_http_ready() {
@@ -494,7 +568,7 @@ manager_wait() {
             container="$(compose ps -q "$service")" || container=""
             if [[ -z "$container" || "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != true ]]; then good=0; break; fi
         done
-        if (( good )) && manager_http_ready panel 'http://127.0.0.1:8501/_stcore/health' && manager_http_ready logs 'http://127.0.0.1:8502/health'; then return 0; fi
+        if (( good )) && manager_http_ready panel 'http://127.0.0.1:8501/_stcore/health' && manager_http_ready logs 'http://127.0.0.1:8502/health' && database_login_ready; then return 0; fi
         sleep 2
     done
     say '服务等待超时，请用 ocimao logs 查看原因。'; return 1
@@ -542,7 +616,9 @@ PY
         IFS=' ' read -r -a editor <<< "$editor_text"
         if ! "${editor[@]}" "$ENV_FILE"; then say '编辑器未正常退出，恢复原配置。'; manager_restore_env "$backup"; return 1; fi
     fi
-    if [[ -L "$ENV_FILE" ]] || ! env_project="$(read_env_project; printf '%s' "$ENV_PROJECT")" || [[ -n "$env_project" && "$env_project" != "$PROJECT" ]] || ! compose config --quiet; then
+    local old_db_mode="$DB_MODE"
+    if [[ -L "$ENV_FILE" ]] || ! env_project="$(read_env_project; printf '%s' "$ENV_PROJECT")" || [[ -n "$env_project" && "$env_project" != "$PROJECT" ]] || ! read_database_mode || [[ "$old_db_mode" != "$DB_MODE" ]] || ! compose config --quiet; then
+        DB_MODE="$old_db_mode"
         say '配置校验失败，已恢复原配置。'; manager_restore_env "$backup"; return 1
     fi
     if ! compose up -d || ! manager_wait; then
@@ -823,9 +899,9 @@ manager_dispatch() {
     manager_ready || return 1
     case "$command" in
         status) say "OCI-Mao · $ROOT_DIR · 项目 $PROJECT"; compose ps --all ;;
-        start) compose up -d && manager_wait ;;
-        stop) compose stop panel worker logs ;;
-        restart) compose restart panel worker logs && manager_wait ;;
+        start) ensure_database_ready && compose up -d && manager_wait ;;
+        stop) compose stop panel worker logs && { [[ -z "$DB_SERVICE" ]] || compose stop "$DB_SERVICE"; } ;;
+        restart) ensure_database_ready && compose restart panel worker logs && manager_wait ;;
         logs) local code=0; trap ':' INT; compose logs --follow --tail=100 panel worker logs || code=$?; trap - INT; [[ "$code" == 0 || "$code" == 130 ]] ;;
         config) manager_config "$@" ;;
         backup) manager_backup "$@" ;;
@@ -907,6 +983,7 @@ for command in docker mktemp sed ln rm; do
 done
 docker compose version >/dev/null 2>&1 || fail 'Docker Compose v2 不可用。请安装/启用 docker compose 插件。'
 docker info >/dev/null 2>&1 || fail '无法连接 Docker。请启动 Docker，并确认当前用户有访问权限；Linux 可按 README 配置 docker 组或使用 sudo。'
+read_database_mode || fail '未更改部署文件，请核对安装包和数据库配置。'
 manager_check_container_identity || fail '已有同名项目容器的目录、配置或数据卷不属于本部署，未执行安装/修复。'
 
 say "安装目录：$ROOT_DIR"
@@ -914,6 +991,13 @@ say "固定项目：$PROJECT；数据卷：${PROJECT}_panel-data"
 all_volumes="$(docker volume ls --format '{{.Name}}')"
 panel_volumes="$(docker volume ls --filter 'label=com.docker.compose.volume=panel-data' --format '{{.Name}}')"
 EXPECTED_VOLUME="${PROJECT}_panel-data"
+for service in postgres mysql mariadb; do
+    if [[ $'\n'"$all_volumes"$'\n' == *$'\n'"${PROJECT}_${service}-data"$'\n'* ]]; then
+        [[ "$DB_SERVICE" == "$service" ]] || fail '已有数据库卷与配置不符；请恢复原 .env。'
+        owner="$(docker volume inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.volume" }}' "${PROJECT}_${service}-data")"
+        [[ "$owner" == "$PROJECT|$service-data" ]] || fail '数据库卷归属不匹配，未继续安装。'
+    fi
+done
 if [[ $'\n'"$all_volumes"$'\n' == *$'\n'"$EXPECTED_VOLUME"$'\n'* ]]; then
     owner="$(docker volume inspect --format '{{ index .Labels "com.docker.compose.project" }}|{{ index .Labels "com.docker.compose.volume" }}' "$EXPECTED_VOLUME")"
     [[ "$owner" == "$PROJECT|panel-data" ]] || fail "已有卷 $EXPECTED_VOLUME 的 Compose 归属不匹配，停止以避免误用数据。"
@@ -935,13 +1019,6 @@ if (( CHECK_ONLY )); then
     exit 0
 fi
 
-if [[ -n "$PACKAGE_DIR" ]]; then
-    STAGE="安装已校验的二进制文件"
-    archive_tool install "$ARCHIVE" "$DIGEST" "$VERSION" "$ROOT_DIR" || fail '安装文件写入失败；已有 .env 和数据卷保留。'
-    PACKAGE_DIR=""
-    COMPOSE_FILE="$ROOT_DIR/compose.yaml"
-fi
-
 # 临时文件权限受 umask 077 保护；硬链接是原子的排他创建，已有文件不会被覆盖。
 create_once() {
     local target="$1" content="$2"
@@ -954,11 +1031,139 @@ create_once() {
     TEMP_FILE=""
 }
 
+database_setup() {
+    python3 - 3<&0 <<'DATABASE_WIZARD'
+import base64, os, re, secrets, subprocess, sys
+def show(text):print(text,file=sys.stderr,flush=True)
+def ask(label,default='',valid=lambda value:True):
+    while True:
+        print(label+(f' [{default}]' if default else '')+'：',end='',file=sys.stderr,flush=True)
+        line=terminal.readline()
+        if not line:raise SystemExit('输入结束，未保存数据库配置。')
+        value=line.strip() or default
+        if value.lower()=='q':raise SystemExit('已取消安装。')
+        if valid(value):return value
+        show('输入无效，请重新填写（q 取消）。')
+def identifier(value):return bool(re.fullmatch(r'[a-z_][a-z0-9_]{0,62}',value))
+def password(prompt):
+    # stdin carries this Python program; fd 3 is the user's terminal.
+    import termios
+    fd=terminal.fileno()
+    original=termios.tcgetattr(fd)
+    hidden=original.copy();hidden[3] &= ~termios.ECHO
+    termios.tcsetattr(fd,termios.TCSANOW,hidden)
+    try:
+        print(prompt,end='',file=sys.stderr,flush=True)
+        line=terminal.readline()
+    finally:
+        termios.tcsetattr(fd,termios.TCSANOW,original);show('')
+    if not line:raise EOFError()
+    value=line.rstrip('\r\n')
+    if any(c in value for c in '\0\r\n'):raise SystemExit('密码不能含有换行或 NUL。')
+    return value
+def wizard():
+    show('\n数据库设置（仅首次安装；q 取消）\n  1. SQLite，本机文件，无需账号\n  2. PostgreSQL，由本项目启动容器，不发布数据库端口\n  3. PostgreSQL，连接已有数据库')
+    choices={'2':('postgres',True),'3':('postgres',False)}
+    if os.environ.get('MAO_MYSQL_AVAILABLE')=='1':
+        show('  4. MySQL 8.4，安装容器\n  5. MySQL，连接已有数据库\n  6. MariaDB 11.4，安装容器\n  7. MariaDB，连接已有数据库')
+        choices.update({'4':('mysql',True),'5':('mysql',False),'6':('mariadb',True),'7':('mariadb',False)})
+    while True:
+        mode=ask('选择数据库','1',lambda v:v=='1' or v in choices)
+        if mode=='1':return {'PANEL_DB_ENGINE':'sqlite'}
+        engine,managed=choices[mode]
+        pg=engine=='postgres'
+        label={'postgres':'PostgreSQL 16','mysql':'MySQL 8.4','mariadb':'MariaDB 11.4'}[engine]
+        host=engine if managed else ask('主机名或 IP（从容器访问）',valid=lambda v:bool(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9.:-]*|::[0-9A-Fa-f:]+',v)) and v.lower() not in ('localhost','::1') and not v.startswith('127.'))
+        default_port='5432' if pg else '3306'
+        port=default_port if managed else ask('端口',default_port,lambda v:v.isascii() and v.isdigit() and 0<int(v)<65536)
+        reserved=('postgres','template0','template1') if pg else ('information_schema','performance_schema','mysql','sys')
+        db=ask('数据库名','oci_mao',lambda v:identifier(v) and (v not in reserved or (pg and not managed)))
+        user=ask('数据库账号','oci_mao',lambda v:identifier(v) and ((pg and (not managed or (v!='postgres' and not v.startswith('pg_')))) or (not pg and len(v)<=32 and v!='root')))
+        if managed:
+            while True:
+                pw=password('数据库密码（回车自动生成）：')
+                if not pw:pw=secrets.token_urlsafe(32);break
+                if pw==password('再次输入密码：'):break
+                show('两次密码不一致，请重试。')
+            tls='disable'
+        else:
+            tls=ask('连接加密 require / disable','require',lambda v:v in ('require','disable'))
+            var='PGPASSWORD' if pg else 'MYSQL_PWD'
+            pw=password(f'已有账号密码（回车使用环境 {var}；未设置时尝试无密码连接）：') or os.environ.get(var,'')
+        show(f'\n确认：{"项目内" if managed else "外部"} {label} | {host}:{port}/{db} | 账号 {user}')
+        if ask('继续？y 确认 / n 重选 / q 取消','y',lambda v:v in ('y','n'))=='n':continue
+        if not pg:
+            if not managed:
+                show('测试数据库连接、版本和空库状态（首次可能下载 MySQL 客户端镜像）…')
+                args=['docker','run','--rm','-e','MYSQL_PWD','mysql:8.4','mysql','--no-defaults','--protocol=TCP',
+                      '--batch','--skip-column-names','--connect-timeout=8','--ssl-mode='+('REQUIRED' if tls=='require' else 'DISABLED'),
+                      '-h',host,'-P',port,'-u',user,'-D',db,'-e',
+                      'SELECT VERSION(),COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()']
+                try:
+                    probe=subprocess.run(args,env=dict(os.environ,MYSQL_PWD=pw),capture_output=True,timeout=180)
+                    version,count=probe.stdout.decode().strip().split('\t')
+                    version_num=tuple(map(int,re.match(r'(\d+)\.(\d+)',version).groups()))
+                    ready=(probe.returncode==0 and count=='0' and ('mariadb' in version.lower())==(engine=='mariadb')
+                           and version_num>=((11,4) if engine=='mariadb' else (8,4)))
+                except (ValueError,AttributeError,OSError,subprocess.TimeoutExpired):ready=False
+                if not ready:
+                    show('连接检查失败：请核对容器网络、账号、TLS、产品版本及专用空库。')
+                    ask('重新填写？y 重试 / q 取消','y',lambda v:v=='y')
+                    continue
+            result=dict(PANEL_DB_ENGINE=engine,PANEL_SQL_HOST=host,PANEL_SQL_PORT=port,PANEL_SQL_DATABASE=db,
+                        PANEL_SQL_USER=user,PANEL_SQL_TLS=tls,PANEL_DB_PASSWORD_B64=base64.b64encode(pw.encode()).decode())
+            if managed:result.update(COMPOSE_PROFILES='managed-'+engine,PANEL_SQL_OWNER_PASSWORD=secrets.token_urlsafe(40))
+            return result
+        if not managed:
+            show('从 Docker 测试连接、版本及 schema 权限（首次可能需要下载 postgres:16-alpine）…')
+            env=dict(os.environ,PGHOST=host,PGPORT=port,PGDATABASE=db,PGUSER=user,PGPASSWORD=pw,PGSSLMODE=tls,PGCONNECT_TIMEOUT='8')
+            cmd=['docker','run','--rm']
+            for key in ('PGHOST','PGPORT','PGDATABASE','PGUSER','PGPASSWORD','PGSSLMODE','PGCONNECT_TIMEOUT'):cmd+=['-e',key]
+            query="""SELECT current_setting('server_version_num')::int >= 160000 AND CASE WHEN to_regnamespace('oci_mao') IS NULL
+                THEN has_database_privilege(current_database(),'CREATE') ELSE has_schema_privilege('oci_mao','USAGE') AND
+                has_schema_privilege('oci_mao','CREATE') AND NOT EXISTS(SELECT FROM pg_tables WHERE schemaname='oci_mao') END"""
+            try:
+                probe=subprocess.run(cmd+['postgres:16-alpine','psql','-XAtw','-v','ON_ERROR_STOP=1','-c',query],env=env,capture_output=True,timeout=180)
+                ready=probe.returncode==0 and probe.stdout.strip()==b't'
+            except (OSError,subprocess.TimeoutExpired):ready=False
+            if not ready:
+                show('连接检查未通过。请核对容器网络、账号密码、TLS、PostgreSQL 版本（16+）以及专用空 schema 的创建权限。')
+                if ask('重新填写？y 重试 / q 取消','y',lambda v:v=='y')=='y':continue
+        result={'PANEL_DB_ENGINE':'postgres','PANEL_PG_HOST':host,'PANEL_PG_PORT':port,'PANEL_PG_DATABASE':db,
+                'PANEL_PG_USER':user,'PANEL_PG_SSLMODE':tls,'PANEL_DB_PASSWORD_B64':base64.b64encode(pw.encode()).decode()}
+        if managed:result.update(COMPOSE_PROFILES='managed-postgres',PANEL_PG_OWNER_PASSWORD=secrets.token_urlsafe(40))
+        return result
+with os.fdopen(3) as terminal:
+    try:settings=wizard()
+    except (KeyboardInterrupt,EOFError):raise SystemExit('已取消安装，未保存数据库配置。')
+for key,value in settings.items():print(f'{key}={value}')
+DATABASE_WIZARD
+}
+
 STAGE="保留/创建本地配置"
 say '[2/5] 保留已有配置，首次创建本地默认值……'
 if [[ ! -e "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
+    db_settings="PANEL_DB_ENGINE=sqlite"
+    if [[ $'\n'"$all_volumes"$'\n' == *$'\n'"${PROJECT}_postgres-data"$'\n'* ]]; then
+        fail '发现已有 PostgreSQL 数据卷但缺少 .env；请恢复原 .env，不能自动重设账号密码或切换 SQLite。'
+    elif [[ -t 0 && -z "$MARKER_PROJECT" && $'\n'"$all_volumes"$'\n' != *$'\n'"$EXPECTED_VOLUME"$'\n'* ]] && grep -q '^x-panel-db:' "$COMPOSE_FILE"; then
+        has_mysql=0
+        if grep -q '^x-mysql-family:' "$COMPOSE_FILE"; then has_mysql=1; fi
+        db_settings="$(MAO_MYSQL_AVAILABLE="$has_mysql" database_setup)" || fail '未保存数据库配置，未启动服务。'
+    else
+        say '使用 SQLite（兼容原部署、旧发布包及非交互安装）。'
+    fi
+fi
+if [[ -n "$PACKAGE_DIR" ]]; then
+    STAGE="安装已校验的二进制文件"
+    archive_tool install "$ARCHIVE" "$DIGEST" "$VERSION" "$ROOT_DIR" || fail '安装文件写入失败；已有 .env 和数据卷保留。'
+    PACKAGE_DIR=""
+    COMPOSE_FILE="$ROOT_DIR/compose.yaml"
+fi
+if [[ ! -e "$ENV_FILE" && ! -L "$ENV_FILE" ]]; then
     create_once "$ENV_FILE" "# 本地访问默认值；配置公网 HTTPS 请按 README 修改这两项。
 COMPOSE_PROJECT_NAME=$PROJECT
+$db_settings
 PANEL_LOG_WS_URL=ws://127.0.0.1:8501/ws/logs
 PANEL_ALLOWED_ORIGINS=http://127.0.0.1:8501,http://127.0.0.1:8502"
     say '.env 已原子创建（若另一安装进程先创建，则保留其文件）。'
@@ -967,12 +1172,18 @@ else
 fi
 read_env_project
 [[ -z "$ENV_PROJECT" || "$ENV_PROJECT" == "$PROJECT" ]] || fail '另一个安装进程创建了不同项目名的 .env，已停止且未覆盖文件。'
+read_database_mode || fail '数据库配置与部署不符，未启动服务。'
+case "$DB_MODE" in
+    managed|external) create_once "$ROOT_DIR/.oci-mao-pg-mode" "$DB_MODE" ;;
+    *-mysql|*-mariadb) create_once "$ROOT_DIR/.oci-mao-db-mode" "$DB_MODE" ;;
+esac
 if [[ ! -e "$PROJECT_FILE" && ! -L "$PROJECT_FILE" ]]; then create_once "$PROJECT_FILE" "$PROJECT"; fi
 [[ -f "$PROJECT_FILE" && "$(cat -- "$PROJECT_FILE")" == "$PROJECT" ]] || fail '项目标记在安装期间发生变化，已停止且未覆盖文件。'
 compose config --quiet || fail '本地配置校验失败。已有配置/项目标记均保留，请修正后使用相同项目名重跑。'
 register_manager || fail '管理命令创建失败；配置和数据保留。'
 
 STAGE="构建并启动"
+ensure_database_ready || fail '托管数据库启动失败，未启动应用服务。'
 say '[3/5] 构建镜像并启动 panel、worker、logs（首次构建可能较久）……'
 compose up -d --build || fail '镜像构建或启动失败。请检查 Docker 输出、镜像/依赖下载及端口 8501 占用。配置与数据卷已保留，修复后重跑本命令。'
 
@@ -993,7 +1204,7 @@ started=$SECONDS
 READY=0
 while (( SECONDS - started < TIMEOUT )); do
     if service_running panel && service_running worker && service_running logs && \
-        http_ready panel 'http://127.0.0.1:8501/_stcore/health' && http_ready logs 'http://127.0.0.1:8502/health'; then
+        http_ready panel 'http://127.0.0.1:8501/_stcore/health' && http_ready logs 'http://127.0.0.1:8502/health' && database_login_ready; then
         READY=1
         break
     fi
