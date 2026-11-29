@@ -2,7 +2,7 @@
 
 OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同一个页面管理多个租户的实例、网络和后台任务，也可以查看日志、打开 WebSSH 或串行控制台。桌面和手机浏览器均可使用。
 
-**当前版本：0.1.4** · [下载 Linux 保护版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.1.4) · [安装脚本](install.sh)
+**当前版本：0.1.4** · [下载 Linux 版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.1.4) · [安装脚本](install.sh)
 
 [![点击部署到 Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/yumengya04/Oci-Mao)
 
