@@ -2,21 +2,21 @@
 
 OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同一个页面管理多个租户的实例、网络和后台任务，也可以查看日志、打开 WebSSH 或串行控制台。桌面和手机浏览器均可使用。
 
-**当前版本：0.1.4** · [下载 Linux 版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.1.4) · [安装脚本](install.sh)
+**当前版本：0.1.5** · [下载 Linux 保护版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.1.5) · [安装脚本](install.sh)
 
 [![点击部署到 Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/yumengya04/Oci-Mao)
 
-**没有服务器？** 点击上方按钮部署 Workers + D1 版，[首次配置与功能范围](#部署到-cloudflare-workers)
+**没有服务器？** 点击上方按钮部署 Workers + D1 版，无需 Docker、付费 Containers 或外部数据库。[首次配置与功能范围](#部署到-cloudflare-workers)
 
 ## 一键安装
 
 在 **Linux 服务器的 root Bash 终端**执行下面这一行。支持 AMD64 和 ARM64；需要预先安装 `curl`、Python 3、Docker Engine 和 Docker Compose V2。
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/install.sh) install
+bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/install.sh) install --version 0.1.5
 ```
 
-首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker。
+首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker。**面板、日志和终端共用 8501，不需要开放 8502。**
 
 ### 安装时选数据库
 
@@ -50,7 +50,20 @@ bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/inst
 2. 配置两个 **Secrets**：`ADMIN_PASSWORD` 为至少 16 个字符的管理员密码；`DATA_KEY` 为 32 字节随机密钥的标准 Base64，可用 `openssl rand -base64 32` 生成。妥善备份密钥，升级时沿用原值，不要提交到 Git。若向导没有询问，在 Worker 设置中添加后重新部署。
 3. 打开 Cloudflare 分配的 HTTPS 地址，用 `admin` 和刚设置的密码登录。首次访问会建表，不会导入本机面板的租户或任务。
 
-Workers 版支持租户配置、资源查询、创建实例、定时开关机和事件日志，可在 Cloudflare 免费配额内使用；创建 OCI 资源仍可能产生 Oracle 费用。WebSSH、串行控制台、Telegram 和对象存储定时备份请使用 Linux 完整版。
+首页的「点击部署到 Cloudflare Workers」使用本仓库的 **0.1.5 Workers + D1 模板**。不需要 Docker、Containers 或 PostgreSQL。已有部署升级时保留原来的 D1 绑定和 `DATA_KEY`。
+
+| 可选功能 | 配置 |
+| --- | --- |
+| Telegram 通知 | 配置 Secrets `TELEGRAM_BOT_TOKEN`、`TELEGRAM_CHAT_ID` 后，在面板发送测试消息并开启通知。 |
+| R2 租户配置备份 | 将私有存储桶绑定为 `BACKUPS`。可立即或每 24 小时备份，恢复只补回缺失租户。 |
+| WebSSH | 设置 `SSH_TARGETS` 主机清单和经独立核对的 SHA256 主机指纹。 |
+| OCI 串行控制台 | 使用有相应 IAM 权限的租户配置。服务提供受支持的连接格式和主机指纹时，可打开浏览器终端。 |
+
+要取得保护包中对应的模板，在已安装 0.1.5 的部署目录运行以下命令。压缩包只含构建产物、配置和说明；解压后按其中的 README 配置和部署：
+
+```bash
+docker compose exec -T panel python -c 'import sys,_mao_resources as r; sys.stdout.buffer.write(r.read_bytes("deploy/workers-d1.zip"))' > workers-d1.zip
+```
 
 ## 0.1.4 更新
 

@@ -11,7 +11,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_FILE="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 fi
 ROOT_ARG=""
-VERSION="0.1.4"
+VERSION="0.1.5"
 VERSION_ARG=""
 SHA_ARG=""
 REPOSITORY="yumengya04/Oci-Mao"
@@ -46,7 +46,7 @@ usage() {
 
 参数：
   --dir PATH      安装目录，默认 /opt/oci-mao（已解压包内运行时为包目录）。
-  --version VER   下载指定 Release 标签（默认 0.1.4）；重跑此参数可重新安装。
+  --version VER   下载指定 Release 标签（默认 0.1.5）；重跑此参数可重新安装。
   --sha256 HEX    指定安装包 SHA256；指定其他版本时也可读取 GitHub 资产 digest。
   --project NAME  首次安装的 Compose 项目名（默认 oci-panel）。
                   已有 .oci-panel-project / .env 的项目名必须一致。
