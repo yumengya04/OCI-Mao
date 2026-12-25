@@ -2,7 +2,7 @@
 
 OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同一个页面管理多个租户的实例、网络和后台任务，也可以查看日志、打开 WebSSH 或串行控制台。桌面和手机浏览器均可使用。
 
-**当前版本：0.2.0** · [下载 Linux 版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.2.0) · [安装脚本](install.sh)
+**当前版本：0.2.1** · [下载 Linux 版](https://github.com/yumengya04/Oci-Mao/releases/tag/0.2.1) · [安装脚本](install.sh)
 
 [![点击部署到 Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/yumengya04/Oci-Mao)
 
@@ -16,7 +16,7 @@ OCI-Mao 是一个中文 Oracle Cloud Infrastructure 管理面板。可以在同�
 bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/install.sh) install
 ```
 
-首次安装默认使用 `/opt/oci-mao`。脚本会下载闭源安装包，校验 SHA256 并启动服务，不会替你安装 Docker。**面板、日志和终端共用 8501，不需要开放 8502。**
+首次安装默认使用 `/opt/oci-mao`。脚本会下载安装包，校验 SHA256 并启动服务，不会替你安装 Docker。
 
 ### 安装时选数据库
 
@@ -54,7 +54,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/yumengya04/Oci-Mao/main/inst
 
 **0.1.5 Workers 模板**增加 Telegram 出站通知、R2 租户配置备份与恢复、WebSSH 和 OCI 串行控制台，无需 Containers 或 PostgreSQL。上方按钮使用公开仓库 main 的模板，不保证与本安装包版本相同。
 
-要取得保护包中对应的模板，在已安装 0.2.0 的部署目录运行以下命令。压缩包只含构建产物、配置和说明；解压后按其中的 README 配置和部署：
+要取得保护包中对应的模板，在已安装 0.2.1 的部署目录运行以下命令。压缩包只含构建产物、配置和说明；解压后按其中的 README 配置和部署：
 
 ```bash
 docker compose exec -T panel python -c 'import sys,_mao_resources as r; sys.stdout.buffer.write(r.read_bytes("deploy/workers-d1.zip"))' > workers-d1.zip
@@ -100,6 +100,3 @@ docker compose exec -T panel python -c 'import sys,_mao_resources as r; sys.stdo
 - **下载提示 404 或校验失败？** 确认 [Releases](https://github.com/yumengya04/Oci-Mao/releases) 中存在对应标签和同版本安装包，例如标签 `0.1.4` 对应无扩展名文件 `OCI-Mao-0.1.4`。校验失败时不要跳过校验。
 - **需要离线校验？** 在 [install.sh](install.sh) 中查看 `--sha256`、`--version` 和 `--check` 说明。本地安装包仍须来自可信来源；首次构建镜像通常需要联网。
 
-## 分发与许可
-
-项目闭源分发。公开仓库提供说明、安装脚本和构建后的 Workers 模板；Release 提供 Linux 双架构二进制，不附 Python 业务源码或前端工程源码。模板中的 JavaScript 可以查看，原生二进制也不等于无法逆向。第三方组件沿用各自的许可证。
